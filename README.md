@@ -14,6 +14,8 @@ Wi‑Fi list, connection state, DNS provider and Wi‑Fi band, drawn with thin s
 - ✏️ **The Island look.** Same stroke icons as [Island Bar](https://github.com/hugorolimf/omarchy-bar),
   colour only when it means something, one easing curve for every transition.
 - 🧭 **Opens under its icon**, with the keyboard: Esc closes, Tab moves to the next panel.
+- 🖱️ **Right-click a network** to connect, disconnect or forget it (the connected one
+  too), or to show and copy its saved password. The refresh button above the list, or R, scans for networks again.
 - 🌍 **English or Portuguese**, following your system language.
 - 🔒 **Enterprise Wi‑Fi that checks the server.** For WPA‑Enterprise (PEAP) it asks for
   the server's domain (filled in from your identity) and only connects when the server's

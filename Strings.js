@@ -75,7 +75,24 @@ var en = {
  ", sinal médio.": ", fair signal.",
  ", sinal fraco.": ", weak signal.",
  "Ligado; a internet vem pelo cabo.": "On; the internet comes through the cable.",
- "Ligado, sem rede: escolha uma abaixo.": "On, no network: pick one below."
+ "Ligado, sem rede: escolha uma abaixo.": "On, no network: pick one below.",
+ "Sinal": "Signal",
+ "Qualidade": "Quality",
+ "Canal": "Channel",
+ "Link": "Link",
+ "Ótimo": "Excellent",
+ "Bom": "Good",
+ "Fraco": "Weak",
+ "Muito fraco": "Very weak",
+ "chega com ": "arrives at ",
+ "REDES WI-FI": "WI-FI NETWORKS",
+ "Atualizar lista (R)": "Refresh list (R)",
+ "Desconectar": "Disconnect",
+ "Mostrar senha": "Show password",
+ "Copiar senha": "Copy password",
+ "Ocultar senha": "Hide password",
+ "Lendo…": "Reading…",
+ "Senha não disponível": "Password not available"
 }
 
 function T(s) { return english && en[s] !== undefined ? en[s] : s }
