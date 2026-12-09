@@ -8,6 +8,7 @@ import "../io.github.hugorolimf.kit/ui"
 import qs.Commons
 import qs.Commons as Commons
 import "Model.js" as Model
+import "Enterprise.js" as Enterprise
 import "Strings.js" as Strings
 
 // Third layer (see NetState): what the panel does — connect, disconnect,
@@ -157,33 +158,55 @@ NetData {
   function connectSaved(net) {
     if (actionKind !== "" || enterpriseCheck.running) return
     unverifiedSsid = ""
+    unverifiedUuid = ""
     enterpriseCheck.ssid = net.ssid
     enterpriseCheck.peap = net.security === WifiSecurityType.Wpa2Eap || net.security === WifiSecurityType.WpaEap
-    enterpriseCheck.command = ["bash", "-c", Model.enterpriseProfileCheckScript, "nmcli-eap-check", net.ssid]
+    enterpriseCheck.command = ["bash", "-c", Enterprise.enterpriseProfileCheckScript, "nmcli-eap-check", net.ssid]
     enterpriseCheck.running = true
   }
 
-  // Fails closed. Exit 1 on a WPA/WPA2-Enterprise network asks for the
-  // server, and connecting from there replaces the profile with one that
-  // checks it. Elsewhere (WPA3-Enterprise, dynamic WEP, LEAP) the panel cannot
-  // rebuild that profile, and with exit 2 the profiles could not be read: the
-  // row says why and nothing connects.
+  // Fails closed. Exit 1 on a WPA/WPA2-Enterprise network with exactly one
+  // such profile asks for the server, and connecting from there replaces that
+  // profile (by UUID) with one that checks it. With several, the panel cannot
+  // tell which one the user means and replaces none. Elsewhere
+  // (WPA3-Enterprise, dynamic WEP, LEAP) the panel cannot rebuild that
+  // profile, and with exit 2 the profiles could not be read: the row says why
+  // and nothing connects.
   Process {
     id: enterpriseCheck
     property string ssid: ""
     property bool peap: false
+    // Output and exit can land in either order: the second one decides.
+    property string found: ""
+    property bool outputRead: false
+    property int code: -1
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        enterpriseCheck.found = Enterprise.singleUnverifiedProfile(text)
+        enterpriseCheck.outputRead = true
+        if (enterpriseCheck.code >= 0) enterpriseCheck.decide(enterpriseCheck.code)
+      }
+    }
+    onStarted: { found = ""; outputRead = false; code = -1 }
     onExited: function(exitCode) {
+      code = exitCode
+      if (outputRead) decide(exitCode)
+    }
+    function decide(exitCode) {
       if (exitCode === 0) {
         root.connectDirectly(ssid)
         return
       }
-      if (exitCode === 1 && peap) {
+      if (exitCode === 1 && peap && found !== "") {
         root.unverifiedSsid = ssid
+        root.unverifiedUuid = found
         root.openPasswordPrompt(ssid)
         return
       }
       root.failureSsid = ssid
-      root.failureReason = Strings.T(exitCode === 1 ? "O perfil salvo não confere o servidor" : "Não foi possível conferir o perfil salvo")
+      if (exitCode === 1 && peap) root.failureReason = Strings.T("Mais de um perfil salvo não confere o servidor")
+      else root.failureReason = Strings.T(exitCode === 1 ? "O perfil salvo não confere o servidor" : "Não foi possível conferir o perfil salvo")
     }
   }
 
@@ -191,15 +214,17 @@ NetData {
     runNetworkAction("connect", networkForSsid(ssid), function(network) { network.connectWithPsk(passphrase) })
   }
 
+  // Replaces only the profile the check named for this SSID, if any.
   function connectEnterprise(ssid, identity, domain, passphrase) {
+    var replaces = unverifiedSsid === ssid ? unverifiedUuid : ""
     runNetworkAction("connect", networkForSsid(ssid), function(network) {
       enterpriseConnect.secret = passphrase
-      enterpriseConnect.command = ["bash", "-c", Model.enterpriseConnectScript, "nmcli-eap", ssid, identity, domain]
+      enterpriseConnect.command = ["bash", "-c", Enterprise.enterpriseConnectScript, "nmcli-eap", ssid, identity, domain, replaces]
       enterpriseConnect.running = true
     })
   }
 
-  // Creates and activates the 802.1X profile (see Model.enterpriseConnectScript).
+  // Creates and activates the 802.1X profile (see Enterprise.enterpriseConnectScript).
   // The password goes over stdin, never argv.
   Process {
     id: enterpriseConnect

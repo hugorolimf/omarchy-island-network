@@ -4,6 +4,7 @@ import Quickshell.Io
 import qs.Commons as Commons
 import qs.Ui
 import "Model.js" as Model
+import "Enterprise.js" as Enterprise
 
 // Bar entry point. The widget (or the panel it opens) is drawn with Island
 // Kit, imported by path, so without the Kit it cannot load and the plugin
@@ -97,7 +98,7 @@ BarWidget {
 
   // Enterprise Wi-Fi profiles saved by the earlier setup authenticate no
   // server, and NetworkManager would auto-connect them before anyone opens
-  // the panel. The guard (Model.legacyEnterpriseGuardScript) stops that as
+  // the panel. The guard (Enterprise.legacyEnterpriseGuardScript) stops that as
   // soon as the plugin loads -- here, so it runs with or without the Kit --
   // and again whenever the panel opens. The widget marks those networks.
   property var legacySsids: []
@@ -118,10 +119,10 @@ BarWidget {
 
   Process {
     id: guardProc
-    command: ["bash", "-c", Model.legacyEnterpriseGuardScript, "nmcli-eap-guard"]
+    command: ["bash", "-c", Enterprise.legacyEnterpriseGuardScript, "nmcli-eap-guard"]
     stdout: StdioCollector {
       waitForEnd: true
-      onStreamFinished: root.guardFinished(Model.parseGuardOutput(text))
+      onStreamFinished: root.guardFinished(Enterprise.parseGuardOutput(text))
     }
     onExited: function(exitCode) {
       if (exitCode !== 0) console.warn(root.moduleName + ": could not check the saved enterprise Wi-Fi profiles (" + exitCode + ")")

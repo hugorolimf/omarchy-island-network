@@ -60,6 +60,7 @@ var en = {
  "Confirme o servidor para reconectar": "Confirm the server to reconnect",
  "O perfil salvo não confere o servidor": "The saved profile doesn't check the server",
  "Não foi possível conferir o perfil salvo": "Couldn't check the saved profile",
+ "Mais de um perfil salvo não confere o servidor": "Several saved profiles don't check the server",
  "Servidor (ex.: radius.empresa.com)": "Server (e.g. radius.example.com)",
  "Senha": "Passphrase",
  "Conectar": "Connect",

@@ -235,6 +235,7 @@ Panel {
   // Set when a saved enterprise profile needs the server confirmed before it
   // reconnects (see NetActions.connectSaved).
   property string unverifiedSsid: ""
+  property string unverifiedUuid: ""
   // Networks whose saved profile the guard paused (see Entry.qml).
   property var legacySsids: []
 

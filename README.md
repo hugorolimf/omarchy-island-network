@@ -58,9 +58,11 @@ Everything the panel does to NetworkManager profiles, all of it on enterprise
 
 - **Reconnecting from the panel** first checks the network's saved profiles. A saved
   802.1X profile without a CA and a server domain is never started from the panel: on
-  WPA/WPA2‑Enterprise it asks for the server and, once that connects, deletes the
-  profiles it replaces (the SSID's 802.1X profiles that don't check the server; others
-  stay). If the new one doesn't connect, it is removed and the old ones stay as they were.
+  WPA/WPA2‑Enterprise it asks for the server and, once that connects, deletes the one
+  profile it replaces, named by its UUID (and only if it is still that SSID's 802.1X
+  profile that doesn't check the server). Every other saved profile stays. If the SSID
+  has more than one such profile, the panel says so and changes nothing. If the new one
+  doesn't connect, it is removed and the old one stays as it was.
 - **Profiles saved by the earlier setup** (this plugin before 1.0.2, and Omarchy's own
   network panel) check no server: PEAP/MSCHAPv2, auth timeout 8 s, named after the
   SSID, no CA, no domain. NetworkManager would auto-connect them on its own, so when

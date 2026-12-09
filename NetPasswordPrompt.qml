@@ -8,6 +8,7 @@ import "../io.github.hugorolimf.kit/ui"
 import qs.Commons
 import qs.Commons as Commons
 import "Model.js" as Model
+import "Enterprise.js" as Enterprise
 import "Strings.js" as Strings
 
 // Inline passphrase prompt under a NetRow — shown when we hit a protected
@@ -58,7 +59,7 @@ Item {
       if (!prompt.row.isPasswordOpen || text === p.identityText) return
       // Keep the server in step with the identity's domain until the
       // user types a server of their own.
-      if (p.domainText === Model.serverDomainFor(p.identityText)) p.domainText = Model.serverDomainFor(text)
+      if (p.domainText === Enterprise.serverDomainFor(p.identityText)) p.domainText = Enterprise.serverDomainFor(text)
       p.identityText = text
     }
     Keys.onEscapePressed: prompt.panel.cancelPasswordPrompt()

@@ -8,6 +8,7 @@ import "../io.github.hugorolimf.kit/ui"
 import qs.Commons
 import qs.Commons as Commons
 import "Model.js" as Model
+import "Metrics.js" as Metrics
 import "Strings.js" as Strings
 
 // Second layer (see NetState): polling the connection details, DNS and band,
@@ -121,7 +122,7 @@ NetState {
   }
 
   function updateThroughput(next) {
-    var state = Model.throughputState({
+    var state = Metrics.throughputState({
       prevIface: prevIface,
       prevRxBytes: prevRxBytes,
       prevTxBytes: prevTxBytes,
@@ -139,7 +140,7 @@ NetState {
   }
 
   function updatePingLatency(next) {
-    var state = Model.pingLatencyState({
+    var state = Metrics.pingLatencyState({
       pingIface: pingIface,
       routerPingSamples: routerPingSamples,
       internetPingSamples: internetPingSamples
@@ -153,10 +154,10 @@ NetState {
     internetPingPacketLoss = state.internetPingPacketLoss
   }
 
-  function formatBytes(bytes) { return Model.formatBytes(bytes) }
-  function formatRate(bytesPerSec) { return Model.formatRate(bytesPerSec) }
-  function formatPingLatency(ms) { return Model.formatPingLatency(ms, hasInternetPing) }
-  function formatPacketLoss(percent) { return Model.formatPacketLoss(percent, hasInternetPing) }
+  function formatBytes(bytes) { return Metrics.formatBytes(bytes) }
+  function formatRate(bytesPerSec) { return Metrics.formatRate(bytesPerSec) }
+  function formatPingLatency(ms) { return Metrics.formatPingLatency(ms, hasInternetPing) }
+  function formatPacketLoss(percent) { return Metrics.formatPacketLoss(percent, hasInternetPing) }
 
   function syncWifiNetworks() {
     var nets = []
