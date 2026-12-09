@@ -1,13 +1,6 @@
 import QtQuick
-import QtQuick.Controls
-import QtQuick.Layouts
-import Quickshell
-import Quickshell.Io
-import Quickshell.Networking
 import "../io.github.hugorolimf.kit/ui"
 import qs.Commons
-import qs.Commons as Commons
-import "Model.js" as Model
 import "Strings.js" as Strings
 
 // DNS provider selection: one pill per provider omarchy-dns knows.

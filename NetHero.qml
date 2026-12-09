@@ -1,26 +1,22 @@
 import QtQuick
-import QtQuick.Controls
 import QtQuick.Layouts
-import Quickshell
-import Quickshell.Io
-import Quickshell.Networking
 import "../io.github.hugorolimf.kit/ui"
 import qs.Commons
-import qs.Commons as Commons
 import "Model.js" as Model
+import "Card.js" as Card
 import "Strings.js" as Strings
 
-// Hero: network icon · SSID + state · actions (QR code, speed test).
+// Hero: network icon · name + one line of what the link is · actions
+// (QR code, speed test). The line says something real (the Wi-Fi standard,
+// band, signal) and stays put; it doesn't cycle.
 Item {
   id: hero
   // The panel (Panel.qml): state, actions and cursor.
   property var panel
-  // The state line the panel's connection phrase swap fades.
-  readonly property Item metaItem: heroMeta
 
   implicitHeight: Math.max(heroIcon.implicitHeight, heroLabels.implicitHeight, heroActions.implicitHeight)
 
-  // Status only — the switch owns toggling, mouse and keyboard alike.
+  // Status only: the Wi-Fi switch below owns toggling.
   Item {
     id: heroIcon
     implicitWidth: Style.font.display
@@ -29,26 +25,27 @@ Item {
     anchors.left: parent.left
     anchors.verticalCenter: parent.verticalCenter
 
-    AnatomyIcon {
+    NetSignalGlyph {
       anchors.fill: parent
-      visible: hero.panel.heroPaths.off !== ""
-      path: hero.panel.heroPaths.off
+      visible: hero.panel.kind === "wifi"
+      strength: hero.panel.signalStrength
       size: Style.font.display
       strokeWidth: 1.3
-      color: Anatomy.lo
+      duration: hero.panel.motionMove
     }
 
     AnatomyIcon {
       anchors.fill: parent
-      path: hero.panel.heroPaths.on
+      visible: hero.panel.kind !== "wifi"
+      path: hero.panel.kind === "ethernet"
+        ? Anatomy.icons.ethernet
+        : Anatomy.icons.wifi1 + Anatomy.icons.wifi2 + Anatomy.icons.wifi3 + Anatomy.icons.wifiDot + Anatomy.icons.slash
       size: Style.font.display
       strokeWidth: 1.3
       color: hero.panel.kind === "disconnected" ? Anatomy.mid : Anatomy.hi
     }
   }
 
-  // Sharing belongs to the connected-network hero rather than the scan
-  // result row. The radio switch is the Wi-Fi row below the hero.
   RowLayout {
     id: heroActions
     spacing: Style.space(8)
@@ -56,7 +53,6 @@ Item {
     anchors.verticalCenter: parent.verticalCenter
 
     HeroIconButton {
-      id: qrAction
       visible: hero.panel.canShareWifi
       iconPath: Anatomy.icons.qr
       tooltipText: Strings.T("Mostrar QR code")
@@ -67,7 +63,6 @@ Item {
     }
 
     HeroIconButton {
-      id: speedAction
       visible: hero.panel.canRunSpeedTest
       iconPath: Anatomy.icons.gauge
       tooltipText: Strings.T("Testar velocidade")
@@ -87,22 +82,22 @@ Item {
     anchors.verticalCenter: parent.verticalCenter
     spacing: Style.space(2)
 
-    // Link detail rides inline after the name — "Ethernet (2.5gbit)" —
-    // rather than in a pill, which crowded the on/off switch.
+    // Link detail rides inline after the name: "Ethernet (2,5 Gbit/s)".
     Text {
-      id: heroSsid
+      id: heroName
       textFormat: Text.PlainText
       width: parent.width
 
       readonly property string title: {
         var p = hero.panel
-        if (p.info.type === "wifi") return p.info.ssid || "Wi-Fi"
-        if (p.info.type === "ethernet") return "Ethernet"
-        return p.info.iface || (p.kind === "disconnected" ? Strings.T("Desconectado") : Strings.T("Sem conexão"))
+        if (p.info.type === "wifi") return p.info.ssid || (p.connectedWifiNetwork ? p.connectedWifiNetwork.name : "") || "Wi-Fi"
+        if (p.info.type === "ethernet" || p.kind === "ethernet") return "Ethernet"
+        if (p.kind === "wifi" && p.connectedWifiNetwork) return p.connectedWifiNetwork.name
+        return p.kind === "disconnected" ? Strings.T("Desconectado") : Strings.T("Sem conexão")
       }
-      readonly property string detail: hero.panel.headerDetail()
+      readonly property string detail: Model.headerDetail(hero.panel.info)
 
-      text: heroSsid.detail !== "" ? heroSsid.title + " (" + heroSsid.detail + ")" : heroSsid.title
+      text: detail !== "" ? title + " (" + detail + ")" : title
       color: Anatomy.strong
       font.family: Anatomy.sans
       font.pixelSize: Style.font.title
@@ -111,21 +106,20 @@ Item {
     }
 
     Text {
-      id: heroMeta
       textFormat: Text.PlainText
       width: parent.width
       text: {
         var p = hero.panel
-        if (p.info.type === "wifi") {
-          if (p.canDisconnect) return p.connectionPhrase.toUpperCase()
-          if (p.kind === "disconnected") return Strings.T("NÃO CONECTADO")
-          return ""
-        }
-        if (p.info.type === "ethernet") return p.connectionPhrase.toUpperCase()
         if (p.kind === "disconnected") return Strings.T("NÃO CONECTADO")
-        return ""
+        if (p.kind === "ethernet") return Strings.T("CONECTADO PELO CABO")
+        var link = p.wifiLink
+        var parts = []
+        var gen = Card.generationName(link.generation || 0)
+        if (gen) parts.push(gen)
+        if (link.band) parts.push(Model.bandLabel(link.band))
+        if (link.dbm !== undefined) parts.push(Card.qualityWord(link.dbm))
+        return parts.length > 0 ? parts.join(" · ").toUpperCase() : Strings.T("CONECTADO")
       }
-      visible: text !== ""
       color: Anatomy.muted
       font.family: Anatomy.mono
       font.pixelSize: Style.font.caption
@@ -136,7 +130,6 @@ Item {
   }
 
   // Square hero action (QR code, speed test) drawn as an anatomy stroke icon.
-  // Same Button underneath, so hover/cursor/tooltip behave as before.
   component HeroIconButton: Button {
     id: heroButton
     property string iconPath: ""

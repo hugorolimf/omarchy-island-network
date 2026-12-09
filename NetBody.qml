@@ -1,14 +1,6 @@
 import QtQuick
-import QtQuick.Controls
-import QtQuick.Layouts
-import Quickshell
-import Quickshell.Io
-import Quickshell.Networking
 import "../io.github.hugorolimf.kit/ui"
 import qs.Commons
-import qs.Commons as Commons
-import "Model.js" as Model
-import "Strings.js" as Strings
 
 // The popup's content, built by Panel.qml's Loader only while the popup is on
 // screen. Catches all unhandled keys for keyboard navigation. AfterItem
@@ -20,12 +12,9 @@ PanelKeyCatcher {
   property var panel
 
   readonly property real contentHeightHint: column.implicitHeight
-  // The connection phrase swap (outside the Loader) fades this line.
-  readonly property Item heroMetaItem: hero.metaItem
 
-  // Freeze the cursor model while the inline password prompt is open;
-  // the TextField inside owns input until Esc/Enter/Cancel.
-  // The row menu holds the keys too while it is open.
+  // Freeze the cursor model while the inline password prompt or the row
+  // menu holds the keys.
   blocked: panel.passwordSsid !== "" || rowMenu.opened
 
   onMoveRequested: function(dx, dy) { panel.moveCursor(dx, dy) }
@@ -44,9 +33,8 @@ PanelKeyCatcher {
     anchors.top: parent.top
     spacing: Style.space(12)
 
-    // Hero: network icon · SSID + state · actions
+    // Network icon · name + what the link is · actions.
     NetHero {
-      id: hero
       width: parent.width
       panel: bodyRoot.panel
     }
@@ -57,16 +45,21 @@ PanelKeyCatcher {
       panel: bodyRoot.panel
     }
 
-    // Connection details: transfer metrics first, then IP/Gateway.
+    // Traffic, ping, IP and gateway.
     NetDetails {
       width: parent.width
       panel: bodyRoot.panel
     }
 
-    // Signal readout and Wi-Fi band selection, on any Wi-Fi link.
+    // The Wi-Fi link as the card sees it, then the band it may use.
     PanelSeparator {
       visible: panel.canSelectBand
       foreground: panel.bar.foreground
+    }
+
+    NetCardSection {
+      width: parent.width
+      panel: bodyRoot.panel
     }
 
     NetBandSection {
@@ -74,7 +67,6 @@ PanelKeyCatcher {
       panel: bodyRoot.panel
     }
 
-    // DNS provider selection.
     PanelSeparator {
       foreground: panel.bar.foreground
     }
@@ -84,7 +76,7 @@ PanelKeyCatcher {
       panel: bodyRoot.panel
     }
 
-    // Wi-Fi networks (only if a Wi-Fi station is available).
+    // Wi-Fi networks (only if there is a Wi-Fi card).
     PanelSeparator {
       visible: panel.wifiStationAvailable
       foreground: panel.bar.foreground

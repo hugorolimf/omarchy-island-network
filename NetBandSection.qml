@@ -1,17 +1,11 @@
 import QtQuick
-import QtQuick.Controls
-import QtQuick.Layouts
-import Quickshell
-import Quickshell.Io
-import Quickshell.Networking
 import "../io.github.hugorolimf.kit/ui"
 import qs.Commons
-import qs.Commons as Commons
-import "Model.js" as Model
 import "Strings.js" as Strings
 
-// Wi-Fi band selection: the Automatic switch on the header line, then the
-// band pills when a band is pinned.
+// Wi-Fi band selection: the Automatic switch on the header line, then one
+// pill per band this network answers on and the card can use, each with the
+// signal it arrives at.
 Column {
   id: section
   // The panel (Panel.qml): state, actions and cursor.
@@ -85,57 +79,6 @@ Column {
     }
   }
 
-  // Polls the link and the bands this SSID is heard on (see NetSignal).
-  NetSignal { panel: section.panel }
-
-  // The signal arriving now: dBm and percent, a grade, channel and link rate.
-  GridLayout {
-    readonly property var sig: section.panel.signalInfo
-    width: parent.width
-    visible: sig.dbm !== undefined
-    columns: 4
-    columnSpacing: Style.space(20)
-    rowSpacing: Style.spacing.labelGap
-
-    SignalLabel { text: Strings.T("Sinal") }
-    SignalValue {
-      text: "−" + Math.abs(parent.sig.dbm || 0) + " dBm" + (parent.sig.pct !== undefined ? " · " + parent.sig.pct + "%" : "")
-      color: section.panel.signalColor(parent.sig.dbm)
-    }
-    SignalLabel { text: Strings.T("Qualidade") }
-    SignalValue {
-      text: section.panel.signalQuality(parent.sig.dbm)
-      color: section.panel.signalColor(parent.sig.dbm)
-    }
-
-    SignalLabel { text: Strings.T("Canal") }
-    SignalValue { text: parent.sig.channel ? parent.sig.channel + " · " + parent.sig.freq + " MHz" : "--" }
-    SignalLabel { text: Strings.T("Link") }
-    SignalValue {
-      text: parent.sig.rx !== undefined
-        ? "↓" + Math.round(parent.sig.rx) + " ↑" + Math.round(parent.sig.tx || 0) + " Mbit/s"
-        : "--"
-    }
-  }
-
-  // anatomy .meter .t: muted label, strong mono value (as NetDetails).
-  component SignalLabel: Text {
-    textFormat: Text.PlainText
-    color: Anatomy.muted
-    font.family: Anatomy.sans
-    font.pixelSize: Style.font.bodySmall
-  }
-
-  component SignalValue: Text {
-    Layout.fillWidth: true
-    horizontalAlignment: Text.AlignRight
-    textFormat: Text.PlainText
-    color: Anatomy.strong
-    font.family: Anatomy.mono
-    font.pixelSize: Style.font.bodySmall
-    font.weight: Font.Medium
-  }
-
   // Collapsing container: the pills animate their height so toggling
   // Automatic slides the sections below into place instead of snapping.
   // `visible` only drops at a real zero, which keeps the row rendered for
@@ -150,10 +93,10 @@ Column {
     opacity: section.panel.bandPillsVisible ? 1 : 0
 
     Behavior on height {
-      NumberAnimation { duration: Anatomy.fast; easing.type: Easing.Bezier; easing.bezierCurve: Anatomy.ease }
+      NumberAnimation { duration: section.panel.motionMove; easing.type: Easing.Bezier; easing.bezierCurve: Anatomy.ease }
     }
     Behavior on opacity {
-      NumberAnimation { duration: Anatomy.fast; easing.type: Easing.Bezier; easing.bezierCurve: Anatomy.ease }
+      NumberAnimation { duration: section.panel.motionFast; easing.type: Easing.Bezier; easing.bezierCurve: Anatomy.ease }
     }
 
     Row {
