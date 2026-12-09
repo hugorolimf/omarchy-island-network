@@ -16,6 +16,23 @@ Wi‑Fi list, connection state, DNS provider and Wi‑Fi band, drawn with thin s
 - 🧭 **Opens under its icon**, with the keyboard: Esc closes, Tab moves to the next panel.
 - 🖱️ **Right-click a network** to connect, disconnect or forget it (the connected one
   too), or to show and copy its saved password. The refresh button above the list, or R, scans for networks again.
+- 📶 **What your Wi‑Fi card is really doing.** One line under the connection says the
+  Wi‑Fi generation (4, 5, 6 or 7), band, channel and channel width, and the signal in dBm
+  with a word for it. **Details** unfolds the 802.11 standard, MCS and spatial streams,
+  receive and send rates, transmit power and the bands the card supports, read from the
+  kernel (`iw`) and NetworkManager.
+- 🔋 **Power saving, on your click.** See whether the card is in power-save mode and turn
+  it off for lower latency (or back on), per saved network, through NetworkManager. The
+  panel never changes it by itself.
+- 📡 **Band pinning** (2.4 / 5 / 6 GHz or automatic), offering only bands the network
+  answers on and your card can use, each with the signal it arrives at.
+- 🧘 **A calm list.** Saved networks first, then the others; the connected one on top.
+  Rows only change places when a signal really changes, and then they slide. A spinner
+  turns on the row that is connecting, a failure stays on the row with its reason, and
+  placeholder rows hold the space while the first scan runs.
+- ⚡ **Light.** Closed, it runs nothing: the bar icon follows NetworkManager's own
+  events. Open, it makes one small read every two seconds and a fuller one only when
+  something changes, never two at once.
 - 🌍 **English or Portuguese**, following your system language.
 - 🔒 **Enterprise Wi‑Fi that checks the server.** For WPA‑Enterprise (PEAP) it asks for
   the server's domain (filled in from your identity) and only connects when the server's
