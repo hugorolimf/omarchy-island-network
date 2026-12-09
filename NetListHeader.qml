@@ -1,10 +1,12 @@
 import QtQuick
+import Quickshell.Networking
 import "../io.github.hugorolimf.kit/ui"
 import qs.Commons
 import "Strings.js" as Strings
 
 // Line above the Wi-Fi list: what the list is doing, and a button that scans
-// for networks again (same as the R key).
+// again (same as the R key). Its arrow turns while a scan runs and stops,
+// upright, when the scan answers.
 Item {
   id: header
   // The panel (Panel.qml): state, actions and cursor.
@@ -35,14 +37,35 @@ Item {
     horizontalPadding: Style.space(5)
     verticalPadding: Style.space(2)
     tooltipText: Strings.T("Atualizar lista (R)")
-    enabled: !header.panel.scanning
+    enabled: !header.panel.scanning && Networking.wifiEnabled
     onClicked: header.panel.refresh(true)
 
     AnatomyIcon {
+      id: refreshIcon
       anchors.centerIn: parent
       path: Anatomy.icons.refresh
       size: refreshButton.iconPx
-      color: !refreshButton.enabled ? Anatomy.lo : (refreshButton.hot ? Anatomy.strong : Anatomy.hi)
+      color: header.panel.scanning ? Anatomy.hi : (!refreshButton.enabled ? Anatomy.lo : (refreshButton.hot ? Anatomy.strong : Anatomy.hi))
+    }
+
+    RotationAnimator {
+      target: refreshIcon
+      from: 0
+      to: 360
+      duration: 900
+      loops: Animation.Infinite
+      running: header.panel.scanning && header.visible
+      // Back to upright once the scan answers, in one short turn.
+      onRunningChanged: if (!running) settle.restart()
+    }
+
+    RotationAnimator {
+      id: settle
+      target: refreshIcon
+      to: 360
+      duration: header.panel.motionMove
+      easing.type: Easing.OutCubic
+      onFinished: refreshIcon.rotation = 0
     }
   }
 }

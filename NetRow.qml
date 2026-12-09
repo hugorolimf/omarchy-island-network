@@ -1,19 +1,15 @@
 import QtQuick
-import QtQuick.Controls
-import QtQuick.Layouts
-import Quickshell
-import Quickshell.Io
 import Quickshell.Networking
 import "../io.github.hugorolimf.kit/ui"
 import qs.Commons
-import qs.Commons as Commons
-import "Model.js" as Model
 import "Strings.js" as Strings
 
 // A single Wi-Fi network entry. Collapses to a one-line pill normally;
 // expands inline to a passphrase prompt (NetPasswordPrompt) when the user
 // picks a network that requires credentials we do not have. Clicking a
-// connected row disconnects; right-clicking asks for the row menu.
+// connected row disconnects; right-clicking asks for the row menu. While
+// its action runs a spinner turns at the right edge; a failure stays on the
+// row, in red, with the reason.
 CursorSurface {
   id: row
   // The panel (Panel.qml): state, actions and cursor.
@@ -90,7 +86,7 @@ CursorSurface {
     if (isBusy && p.actionKind === "disconnect") return Strings.T("Desconectando…")
     if (isBusy && p.actionKind === "forget") return Strings.T("Esquecendo…")
     if (isFailed) return p.failureReason || Strings.T("Falhou")
-    if (isConnected) return Strings.T("Conectado · ") + (net.signal || 0) + "%"
+    if (isConnected) return Strings.T("Conectado · ") + (net.strength || 0) + "%"
     if (p.legacySsids.indexOf(net.ssid) >= 0) return Strings.T("Confirme o servidor para reconectar")
     return ""
   }
@@ -101,8 +97,6 @@ CursorSurface {
     if (isConnected) return Anatomy.muted
     return Anatomy.muted
   }
-
-  readonly property var wifiPaths: panel.wifiPaths(net ? net.signal : 0)
 
   implicitHeight: rowBody.implicitHeight + (isPasswordOpen ? passwordPanel.implicitHeight + Style.spacing.md : 0)
 
@@ -152,28 +146,15 @@ CursorSurface {
     anchors.rightMargin: Style.space(10)
     implicitHeight: Math.max(networkIcon.implicitHeight, networkInfo.implicitHeight, rightAction.implicitHeight) + Style.spacing.rowPaddingX
 
-    // Signal bars: lit arcs over the dimmed remainder.
-    Item {
+    // Signal bars: lit arcs over the dimmed remainder, easing on change.
+    NetSignalGlyph {
       id: networkIcon
-      implicitWidth: Style.font.title
-      implicitHeight: Style.font.title
       anchors.left: parent.left
       anchors.verticalCenter: parent.verticalCenter
-
-      AnatomyIcon {
-        anchors.fill: parent
-        visible: row.wifiPaths.off !== ""
-        path: row.wifiPaths.off
-        size: Style.font.title
-        color: Anatomy.lo
-      }
-
-      AnatomyIcon {
-        anchors.fill: parent
-        path: row.wifiPaths.on
-        size: Style.font.title
-        color: row.isFailed ? Anatomy.red : Anatomy.hi
-      }
+      size: Style.font.title
+      strength: row.net ? row.net.strength : 0
+      color: row.isFailed ? Anatomy.red : Anatomy.hi
+      duration: row.panel.motionMove
     }
 
     // The right edge shows a lock for networks that require credentials and
@@ -181,15 +162,22 @@ CursorSurface {
     // directly rather than reserving an invisible or misleading target.
     Item {
       id: rightAction
-      visible: row.requiresCredentials || row.canForget
+      visible: row.requiresCredentials || row.canForget || row.isBusy
       width: Style.space(22)
       implicitHeight: Style.space(22)
       anchors.right: parent.right
       anchors.verticalCenter: parent.verticalCenter
 
+      NetSpinner {
+        anchors.centerIn: parent
+        running: row.isBusy
+        size: Style.font.subtitle
+        color: Anatomy.hi
+      }
+
       AnatomyIcon {
         id: lockIndicator
-        visible: row.requiresCredentials || row.forgetVisible
+        visible: !row.isBusy && (row.requiresCredentials || row.forgetVisible)
         anchors.centerIn: parent
         path: row.forgetVisible ? Anatomy.icons.close : Anatomy.icons.lock
         size: Style.font.subtitle
