@@ -6,15 +6,15 @@ import "Strings.js" as Strings
 
 // Line above the Wi-Fi list: what the list is doing, and a button that scans
 // again (same as the R key). While a scan or a full read runs, the title
-// says so, the arrow turns and a thin bar sweeps under the line; once it
-// answers, a quiet "updated just now / 30 s ago" sits by the button.
+// says so and the arrow turns; once it answers, a quiet "updated just now /
+// 30 s ago" sits by the button.
 Item {
   id: header
   // The panel (Panel.qml): state, actions and cursor.
   property var panel
 
   visible: panel.wifiStationAvailable
-  implicitHeight: Math.max(label.implicitHeight, refreshButton.implicitHeight) + Style.space(3)
+  implicitHeight: Math.max(label.implicitHeight, refreshButton.implicitHeight)
   readonly property bool working: panel.scanning || panel.fullReading
 
   // "updated …", recounted every 5 s while the panel shows it.
@@ -67,7 +67,7 @@ Item {
     id: refreshButton
     readonly property int iconPx: Math.round(Style.font.subtitle * 1.1)
     anchors.right: parent.right
-    anchors.top: parent.top
+    anchors.verticalCenter: parent.verticalCenter
     implicitWidth: iconPx + Style.space(5) * 2 + 2
     implicitHeight: iconPx + Style.space(2) * 2 + 2
     horizontalPadding: Style.space(5)
@@ -102,35 +102,6 @@ Item {
       duration: header.panel.motionMove
       easing.type: Easing.OutCubic
       onFinished: refreshIcon.rotation = 0
-    }
-  }
-
-  // The sweep: a short segment crossing the line while something loads,
-  // gone (faded) once it answers. Nothing moves when idle.
-  Item {
-    id: track
-    anchors.left: parent.left
-    anchors.right: parent.right
-    anchors.bottom: parent.bottom
-    height: 2
-    clip: true
-    opacity: header.working ? 1 : 0
-    Behavior on opacity { NumberAnimation { duration: 180 } }
-    Rectangle { anchors.fill: parent; radius: 1; color: Anatomy.lo; opacity: 0.25 }
-    Rectangle {
-      id: sweep
-      width: track.width * 0.3
-      height: parent.height
-      radius: 1
-      color: Anatomy.hi
-      NumberAnimation on x {
-        from: -sweep.width
-        to: track.width
-        duration: 900
-        loops: Animation.Infinite
-        easing.type: Easing.InOutCubic
-        running: track.opacity > 0 && header.visible
-      }
     }
   }
 }
