@@ -147,6 +147,7 @@ NetData {
     scanTimeout.stop()
     scanning = false
     scanSettled = true
+    updatedAt = Date.now()
     if (keepMissing) {
       keepMissing = false
       syncWifiNetworks()

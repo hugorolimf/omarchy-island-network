@@ -18,6 +18,10 @@ NetState {
   readonly property string statusScript: scriptPath("status.sh")
   property bool wantFull: false
   property bool wantDns: false
+  // A full read (profile, card, cached scan) running, and when the last one
+  // answered: what the list header shows as "updating" and "updated".
+  property bool fullReading: false
+  property double updatedAt: 0
 
   function scriptPath(name) {
     return String(Qt.resolvedUrl("scripts/" + name)).replace(/^file:\/\//, "")
@@ -37,6 +41,7 @@ NetState {
     var mode = wantDns ? "open" : (wantFull ? "full" : "link")
     wantFull = false
     wantDns = false
+    fullReading = mode !== "link"
     statusProc.command = ["sh", statusScript, mode, wifiInterface]
     statusProc.running = true
     statusTick.restart()
@@ -191,7 +196,11 @@ NetState {
       onStreamFinished: root.applyStatus(text)
     }
     // A request that came in during the read runs right after it.
-    onExited: if (root.wantFull || root.wantDns) statusSoon.restart()
+    onExited: {
+      if (root.fullReading) root.updatedAt = Date.now()
+      root.fullReading = false
+      if (root.wantFull || root.wantDns) statusSoon.restart()
+    }
   }
 
   // Coalesces bursts of events (a reconnect fires several) into one read.
