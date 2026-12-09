@@ -1,20 +1,17 @@
 import QtQuick
-import QtQuick.Controls
-import QtQuick.Layouts
 import Quickshell
-import Quickshell.Io
 import Quickshell.Networking
 import "../io.github.hugorolimf.kit/ui"
-import qs.Commons
-import qs.Commons as Commons
 import "Model.js" as Model
+import "Card.js" as Card
 import "Strings.js" as Strings
 
 // First layer of the network panel: the state every other layer reads.
-// Layers, bottom to top: NetState -> NetData (polling, parsing) ->
-// NetActions (connect, DNS, band) -> NetCursor (keyboard cursor) -> Panel
-// (bar button, popup). Calls up the chain go through `root.`, resolved on
-// the finished object.
+// Layers, bottom to top: NetState -> NetData (status reads) -> NetNetworks
+// (scan list) -> NetActions (connect, forget) -> NetSettings (DNS, band,
+// power save) -> NetCursor (keyboard cursor) -> Panel (bar button, popup).
+// Calls up the chain go through `root.`, resolved on the finished object.
+// Closed, nothing here polls: the bar icon is bound to Quickshell.Networking.
 Panel {
   id: root
   moduleName: "io.github.hugorolimf.network"
@@ -30,13 +27,18 @@ Panel {
     root.cancelPasswordPrompt()
   }
 
-  // Live connection details from `ip` / /sys / iw.
-  property var info: ({})  // { iface, type, ip, prefix, gateway, speed, duplex, ssid, signal, freq, bitrate, rx_bytes, tx_bytes, router_ping_ms, internet_ping_ms }
+  // Motion of the panel: short, one easing (Anatomy.ease) for everything.
+  readonly property int motionFast: 140
+  readonly property int motionMove: 180
 
-  // Throughput tracking. Rates are computed as deltas between successive
-  // `omarchy-network-status --verbose` samples (~1.5s apart via detailsPoll).
-  // We hold "prev" alongside a timestamp so the first sample after open or
-  // after an interface switch doesn't manufacture a spike.
+  // The route's interface as scripts/status.sh reads it:
+  // { iface, type, ip, gateway, speed, duplex, ssid, rx_bytes, tx_bytes,
+  //   router_ping_ms, internet_ping_ms }
+  property var info: ({})
+
+  // Throughput: rates are deltas between successive status reads. "prev"
+  // carries a timestamp so the first read after open or after an interface
+  // switch doesn't manufacture a spike.
   property real prevRxBytes: 0
   property real prevTxBytes: 0
   property real prevSampleTime: 0
@@ -52,53 +54,60 @@ Panel {
   readonly property int pingHistoryWindow: 24
   readonly property int pingAverageWindow: 5
   readonly property bool hasInternetPing: internetPingSamples.length > 0
-  // Every stat row stays mounted whether or not there is data behind it, so a
-  // sample arriving late never reflows the grid. This says whether the numbers
-  // are real yet or the row should read "--".
-  readonly property bool hasTransferStats: info.rx_bytes !== undefined
-  property int connectionPhraseIndex: 0
-  readonly property var connectionPhrases: [
-    Strings.T("Ligando os bits"),
-    Strings.T("Cuidando dos pacotes"),
-    Strings.T("Ordenando quadros"),
-    Strings.T("Carregando bytes"),
-    Strings.T("Roteando migalhas"),
-    Strings.T("Contando colisões"),
-    Strings.T("Dobrando a luz"),
-  ]
-  readonly property string connectionPhrase: connectionPhrases[connectionPhraseIndex % connectionPhrases.length]
+  // Stat rows stay mounted with or without data, so a late sample never
+  // reflows the grid; this says whether they read numbers or "--".
+  readonly property bool hasTransferStats: info.rx_bytes !== undefined && info.rx_bytes !== ""
+
   readonly property bool networkManagerAvailable: Networking.backend === NetworkBackendType.NetworkManager
   readonly property var networkDevices: Networking.devices ? Networking.devices.values : []
   readonly property var wifiDevice: findDevice(DeviceType.Wifi)
+  readonly property string wifiInterface: wifiDevice && wifiDevice.name ? wifiDevice.name : ""
   readonly property var wifiNetworkObjects: wifiDevice && wifiDevice.networks ? wifiDevice.networks.values : []
   readonly property var connectedWifiNetwork: findConnectedWifiNetwork()
+  // Rows of the Wi-Fi list, in the order shown (NetNetworks keeps
+  // `networkModel` in step for the ListView).
   property var wifiNetworks: []
   property bool scanning: false
-  property bool wifiStationAvailable: false
+  // The first scan since the panel opened has answered (or given up).
+  property bool scanSettled: false
+  readonly property bool wifiStationAvailable: !!wifiDevice
+
+  // The Wi-Fi card (scripts/status.sh, Card.parseLink): band, channel,
+  // width, signal, bitrates with MCS/NSS, tx power and power save.
+  property var wifiLink: ({})
+  // The bands the card can use; empty until NetworkManager says.
+  property var cardBands: []
+  // The active Wi-Fi profile: UUID, its band pin and power-save setting.
+  property string profileUuid: ""
+  property string profilePowerSave: ""
+  // The details under the link summary, open or folded (kept while the
+  // shell runs).
+  property bool detailsOpen: false
+
   property string dnsProvider: ""
   property string pendingDnsProvider: ""
-  // Wi-Fi band state from `omarchy-network-band`. `bandCurrent` is the band
-  // the radio is actually on; `bandSelected` is the pinned choice ("auto" when
-  // nothing is pinned), and the two differ whenever Auto is in effect.
+  // `bandCurrent` is the band the radio is on; `bandSelected` the pinned
+  // choice ("auto" when nothing is pinned).
   property string bandCurrent: ""
   property string bandSelected: "auto"
   property var bandAvailable: []
   property string pendingBand: ""
-  // `bandScanned` is what omarchy-network-band saw in NetworkManager's scan
-  // cache; NetSignal adds `bandHeard` (band -> {pct, at}) and `signalInfo`
-  // (the link: dbm, pct, freq, channel, rx, tx). A band heard within
-  // `bandMemoryMs` stays on offer, since a weak radio misses most scans.
-  property var bandScanned: []
+  // "on" | "off" while a power-save change is in flight.
+  property string pendingPowerSave: ""
+  // `bandHeard`: band -> {pct, at}, the best percent each band of this SSID
+  // was heard at. A weak 5 GHz radio drops out of most scans, so a band
+  // heard within `bandMemoryMs` stays on offer.
   property var bandHeard: ({})
-  property var signalInfo: ({})
   readonly property int bandMemoryMs: 180000
 
   function mergeBands() {
     var now = Date.now()
-    var list = bandScanned.slice()
+    var list = []
     for (var band in bandHeard)
-      if (now - bandHeard[band].at < bandMemoryMs && list.indexOf(band) < 0) list.push(band)
+      if (now - bandHeard[band].at < bandMemoryMs) list.push(band)
     if (bandCurrent !== "" && list.indexOf(bandCurrent) < 0) list.push(bandCurrent)
+    // A band the card can't use is never offered (no 6 GHz on most cards).
+    if (cardBands.length > 0) list = list.filter(function(b) { return cardBands.indexOf(b) >= 0 || b === bandCurrent })
     list.sort(function(a, b) { return parseFloat(a) - parseFloat(b) })
     if (String(list) !== String(bandAvailable)) bandAvailable = list
   }
@@ -108,27 +117,17 @@ Panel {
     return heard ? heard.pct : -1
   }
 
-  // Thresholds in dBm, as Wi-Fi survey tools grade them.
-  function signalQuality(dbm) {
-    if (dbm === undefined) return ""
-    if (dbm >= -55) return Strings.T("Ótimo")
-    if (dbm >= -67) return Strings.T("Bom")
-    if (dbm >= -75) return Strings.T("Fraco")
-    return Strings.T("Muito fraco")
-  }
-
   function signalColor(dbm) {
-    if (dbm === undefined || dbm >= -67) return Anatomy.strong
-    return dbm >= -75 ? Anatomy.amber : Anatomy.red
+    var tone = Card.qualityTone(dbm)
+    return tone === "ok" ? Anatomy.strong : tone === "warn" ? Anatomy.amber : Anatomy.red
   }
 
-  // Per-row in-flight state. `actionSsid` flips on for the row whose action
-  // is currently running so it can render "Connecting…" / "Disconnecting…" /
-  // "Forgetting…". `passwordSsid` is the row currently expanded into
-  // password-entry mode; we keep it open across refresh cycles so a slow scan
-  // doesn't collapse the input the user is typing into. Rows must gate
-  // comparisons on the matching `*Kind`/`*Reason` being non-empty so a
-  // hidden-SSID row (ssid == "") doesn't collide with the "" defaults.
+  // Per-row in-flight state. `actionSsid` names the row whose action is
+  // running ("Connecting…" / "Disconnecting…" / "Forgetting…").
+  // `passwordSsid` is the row open for a passphrase; it stays open across
+  // scans so the input the user is typing into never collapses. Rows gate on
+  // the matching `*Kind`/`*Reason` being non-empty so a hidden-SSID row
+  // (ssid == "") doesn't collide with the "" defaults.
   property string actionSsid: ""
   property string actionKind: ""  // "connect" | "disconnect" | "forget"
   property string failureSsid: ""
@@ -138,8 +137,7 @@ Panel {
   property string identityText: ""
   property string domainText: ""
 
-  // ConnectionFailReason values as a plain object, so Model.js helpers stay
-  // pure JS and Node-testable.
+  // ConnectionFailReason values as a plain object, so Model.js stays pure JS.
   readonly property var connectionFailReasons: ({
     NoSecrets: ConnectionFailReason.NoSecrets,
     WifiAuthTimeout: ConnectionFailReason.WifiAuthTimeout,
@@ -148,27 +146,21 @@ Panel {
     WifiClientFailed: ConnectionFailReason.WifiClientFailed
   })
 
-  // True while any wifi action is mid-flight. Rows
-  // disable themselves on this so clicks on the other rows don't silently
-  // no-op against runNetworkAction's serialized guard.
+  // True while any Wi-Fi action is mid-flight; rows disable themselves on it.
   readonly property bool busy: actionKind !== ""
 
-  // Index into `wifiNetworks` for keyboard navigation. -1 = no selection.
+  // Keyboard cursor (NetCursor): one highlighted spot across the panel,
+  // located by `focusSection` + the section's own index.
   property int selectedIndex: -1
   property bool wifiActionFocused: false
   property bool cursorActive: false
-
-  // Keyboard focus zone for the panel. j/k crosses row boundaries:
-  // header actions ⇄ band ⇄ DNS row ⇄ Wi-Fi networks. h/l move
-  // within header actions, band pills, or DNS providers.
-  property string focusSection: "dns"  // "header" | "band" | "dns" | "wifi"
+  property string focusSection: "dns"  // "header" | "card" | "band" | "dns" | "wifi"
   property int headerIndex: 0
+  // 0: the details switch, 1: power save (only while the details are open).
+  property int cardIndex: 0
   readonly property bool canDisconnect: !!connectedWifiNetwork
-  readonly property bool headerHasDisconnect: false
   readonly property bool canShareWifi: info.type === "wifi" && canShareNetwork(connectedWifiNetwork)
-  // The hero switch is the Wi-Fi radio, so it only exists when there is a
-  // radio to switch. On a wired box it would otherwise sit there reading
-  // "off" beside a perfectly live Ethernet connection.
+  // The switch is the Wi-Fi radio, so it only exists when there is one.
   readonly property bool canToggleWifi: networkManagerAvailable && wifiStationAvailable
   readonly property int qrHeaderIndex: canShareWifi ? 0 : -1
   readonly property int speedHeaderIndex: canRunSpeedTest ? (canShareWifi ? 1 : 0) : -1
@@ -182,55 +174,41 @@ Panel {
   readonly property var dnsProviders: ["DHCP", "Cloudflare", "Google", "Custom"]
   readonly property var dnsLabels: ({ DHCP: Strings.T("Automático"), Cloudflare: "Cloudflare", Google: "Google", Custom: "Manual" })
   property int dnsIndex: 0
-  // `bandBusy` keeps the section mounted across the reconnect a band change
-  // causes: `kind` stops being "wifi" for a second or two in the middle of it,
-  // and without this the whole segment would vanish and rebuild itself.
-  // Worth showing when there is a real choice, or when a pin is in force even
-  // though only one band answers right now -- otherwise the Automatic switch
-  // vanishes and the pin becomes unclearable from the panel.
-  // Shown on any Wi-Fi link: it carries the signal readout, and the bands the
-  // network was heard on are there to pick even when only one answers now.
-  readonly property bool canSelectBand: kind === "wifi" || bandBusy
-  // While a change is in flight, show the state that was asked for rather than
-  // the one still in force, so the row answers the click immediately instead of
-  // after the reconnect. actionProc puts it back if the change failed.
+
+  // A band or power-save change reconnects: `kind` stops being "wifi" for a
+  // second or two, and without this the Wi-Fi sections would vanish and
+  // rebuild, and the last good readings would blank mid-change.
+  readonly property bool bandBusy: pendingBand !== ""
+  readonly property bool linkBusy: bandBusy || pendingPowerSave !== ""
+  readonly property bool canSelectBand: kind === "wifi" || linkBusy
+  // While a change is in flight, show what was asked for, so the switch
+  // answers the click at once; NetSettings puts it back if it failed.
   readonly property string bandEffective: pendingBand !== "" ? pendingBand : bandSelected
   readonly property bool bandPinned: bandEffective !== "auto"
-  // The pills stay on screen under Automatic too, each with the signal its
-  // band arrives at, so the choice can be made by looking.
   readonly property bool bandPillsVisible: canSelectBand && bandAvailable.length > 0
   readonly property string bandSectionTitle: Model.bandSectionTitle(bandEffective, bandCurrent)
-  readonly property bool bandBusy: pendingBand !== ""
-  // The speed test needs an interface to test, so its hero action only
-  // appears once there is one.
-  readonly property bool canRunSpeedTest: !!info.iface
   property int bandIndex: 0
-  // The band section has up to two cursor rows: the Automatic switch on the
-  // header line, then the pills. Same shape as wifiActionFocused.
+  // The band section's two cursor rows: the Automatic switch, then the pills.
   property bool bandAutoFocused: true
+  readonly property string powerSaveState: pendingPowerSave !== "" ? pendingPowerSave : (wifiLink.powerSave || "")
+  readonly property bool canTogglePowerSave: wifiInterface !== "" && profileUuid !== "" && powerSaveState !== ""
+  // The speed test needs an interface to test.
+  readonly property bool canRunSpeedTest: !!info.iface
 
-  // Bar pill state, derived from the native NetworkManager service so the
-  // icon reflects connection changes without polling. Wired is preferred
-  // when both are up, matching the default-route device.
+  // Bar pill state, from NetworkManager's own events (no polling). Wired
+  // wins when both are up, matching the default-route device.
   readonly property var wiredDevice: findDevice(DeviceType.Wired)
   readonly property string kind: {
     if (wiredDevice && wiredDevice.connected) return "ethernet"
     if (connectedWifiNetwork) return "wifi"
     return "disconnected"
   }
-  // for Island Bar: Wi-Fi switched off (red and slashed) vs. joined to nothing
+  // For Island Bar: Wi-Fi switched off (red and slashed) vs. joined to nothing.
   readonly property bool wifiEnabled: Networking.wifiEnabled
   readonly property int signalStrength: connectedWifiNetwork
     ? Math.round((connectedWifiNetwork.signalStrength || 0) * 100)
     : -1
   readonly property string icon: Model.connectionIcon(kind, signalStrength)
-
-  readonly property var heroPaths: {
-    var I = Anatomy.icons
-    if (kind === "ethernet") return { on: I.ethernet, off: "" }
-    if (kind === "wifi") return wifiPaths(signalStrength)
-    return { on: I.wifi1 + I.wifi2 + I.wifi3 + I.wifiDot + I.slash, off: "" }
-  }
 
   // Set when a saved enterprise profile needs the server confirmed before it
   // reconnects (see NetActions.connectSaved).
@@ -241,14 +219,12 @@ Panel {
 
   // scannerEnabled lives on the shared WifiDevice, which has no reference
   // counting, and a bar widget is instantiated once per monitor. Tracking the
-  // device this instance turned scanning on for keeps the release correct when
-  // the panel closes, the device is replaced, or the widget is destroyed —
-  // without a closed instance ever claiming the scanner.
+  // device this instance turned scanning on for keeps the release correct
+  // when the panel closes, the device is replaced, or the widget is destroyed.
   property var scannerDevice: null
 
-  // Prefer a connected device: a machine can expose several NICs of the
-  // same type (e.g. an idle onboard port alongside the active adapter),
-  // and the first-enumerated one may be carrierless.
+  // Prefer a connected device: a machine can expose several NICs of the same
+  // type, and the first-enumerated one may be carrierless.
   function findDevice(type) {
     var devices = networkDevices || []
     var fallback = null
@@ -272,21 +248,5 @@ Panel {
   function canShareNetwork(net) {
     if (!net || !net.connected) return false
     return net.security !== WifiSecurityType.Wpa2Eap && net.security !== WifiSecurityType.WpaEap
-  }
-
-  // Wi-Fi bars in anatomy strokes: `on` holds the dot plus the arcs the
-  // signal lights up, `off` the dimmed rest (prototype: outer arc at .35).
-  function wifiPaths(strength) {
-    var I = Anatomy.icons
-    var s = Number(strength) || 0
-    var bars = s >= 75 ? 3 : s >= 50 ? 2 : s >= 25 ? 1 : 0
-    var arcs = [I.wifi1, I.wifi2, I.wifi3]
-    var on = I.wifiDot
-    var off = ""
-    for (var i = 0; i < arcs.length; i++) {
-      if (i < bars) on += arcs[i]
-      else off += arcs[i]
-    }
-    return { on: on, off: off }
   }
 }

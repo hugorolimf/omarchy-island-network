@@ -1,124 +1,149 @@
 import QtQuick
-import QtQuick.Controls
-import QtQuick.Layouts
 import Quickshell
 import Quickshell.Io
 import Quickshell.Networking
-import "../io.github.hugorolimf.kit/ui"
-import qs.Commons
-import qs.Commons as Commons
-import "Model.js" as Model
+import "Card.js" as Card
 import "Metrics.js" as Metrics
-import "Strings.js" as Strings
 
-// Second layer (see NetState): polling the connection details, DNS and band,
-// the Wi-Fi scan, and turning their output into state.
+// Second layer (see NetState): the panel's reads. One process,
+// scripts/status.sh, and only while the panel is open: a light read every
+// `tickMs` (traffic, ping, the Wi-Fi link) and a full one (saved profile,
+// card bands, cached scan) when NetworkManager reports a change. Requests
+// that land while a read runs are merged into the next one, so reads never
+// overlap; closing the panel stops the read in flight.
 NetState {
   id: root
 
-  // KeyboardPanel primes layer-shell focus whenever the panel opens. That's
-  // what makes the SUPER+CTRL+W keybind land here with navigation ready.
-  onOpenedChanged: {
-    if (opened) {
-      refresh(true)
-      selectedIndex = wifiNetworks.length > 0 ? 0 : -1
-      wifiActionFocused = false
-      focusSection = wifiNetworks.length > 0 ? "wifi" : "dns"
-      var idx = dnsProviders.indexOf(dnsProvider)
-      dnsIndex = idx >= 0 ? idx : 0
-      root.syncBandIndex()
-      cursorActive = false
-    } else {
-      // Drop a restart armed by this open: without it a close/reopen inside
-      // the 100ms window reuses the running timer and re-enables the scanner
-      // almost immediately, undoing the deferral #6605 restored.
-      scanRestart.stop()
-      // Reset throughput tracking so the next open doesn't compute a fake
-      // rate from a sample taken minutes ago.
-      prevSampleTime = 0
-      downloadRate = 0
-      uploadRate = 0
-      pingIface = ""
-      routerPingSamples = []
-      internetPingSamples = []
-      routerPingLatency = -1
-      internetPingLatency = -1
-      internetPingPacketLoss = 0
-      setScannerEnabled(false)
+  readonly property int tickMs: 2000
+  readonly property string statusScript: scriptPath("status.sh")
+  property bool wantFull: false
+  property bool wantDns: false
+
+  function scriptPath(name) {
+    return String(Qt.resolvedUrl("scripts/" + name)).replace(/^file:\/\//, "")
+  }
+
+  // Asks for a read soon. `full` adds the profile, card and scan; `dns`
+  // the DNS provider. Ignored while closed.
+  function requestStatus(full, dns) {
+    if (!opened) return
+    if (full) wantFull = true
+    if (dns) wantDns = true
+    statusSoon.restart()
+  }
+
+  function runStatus() {
+    if (!opened || statusProc.running) return
+    var mode = wantDns ? "open" : (wantFull ? "full" : "link")
+    wantFull = false
+    wantDns = false
+    statusProc.command = ["sh", statusScript, mode, wifiInterface]
+    statusProc.running = true
+    statusTick.restart()
+  }
+
+  function startReads() {
+    wantFull = true
+    wantDns = true
+    runStatus()
+  }
+
+  function stopReads() {
+    statusSoon.stop()
+    wantFull = false
+    wantDns = false
+    if (statusProc.running) statusProc.running = false
+    // The next open starts its rates and pings from scratch instead of
+    // computing a fake rate from a sample taken minutes ago.
+    prevSampleTime = 0
+    downloadRate = 0
+    uploadRate = 0
+    pingIface = ""
+    routerPingSamples = []
+    internetPingSamples = []
+    routerPingLatency = -1
+    internetPingLatency = -1
+    internetPingPacketLoss = 0
+  }
+
+  // NetworkManager's own events: what changed decides when to read again.
+  onKindChanged: requestStatus(true)
+  onConnectedWifiNetworkChanged: requestStatus(true)
+  onWifiEnabledChanged: requestStatus(true)
+  Connections {
+    target: root.wifiDevice
+    function onStateChanged() { root.requestStatus(true) }
+  }
+
+  function applyStatus(raw) {
+    if (!opened) return
+    var status = Card.parseStatus(raw)
+    var next = status.kv
+    var link = status.blocks.link !== undefined
+      ? Card.parseLink(status.blocks.link, status.blocks.info, status.blocks.powersave)
+      : null
+    if (link && next.type === "wifi" && next.iface === wifiInterface) next.ssid = link.ssid
+
+    // A band or power-save change tears the link down and brings it back.
+    // The last good reading stands until it settles; a real disconnect is
+    // still shown, because nothing is in flight then.
+    if (!(linkBusy && !next.iface)) {
+      info = next
+      updateThroughput(next)
+      updatePingLatency(next)
     }
+    applyLink(link)
+    if (status.blocks.profile !== undefined) applyProfile(status)
+    if (status.blocks.dns !== undefined) dnsProvider = status.blocks.dns.trim() || "DHCP"
   }
 
-  onWifiDeviceChanged: {
-    setScannerEnabled(true)
-    syncWifiNetworks()
-  }
-
-  onWifiNetworkObjectsChanged: syncWifiNetworks()
-
-  Component.onDestruction: {
-    if (scannerDevice) scannerDevice.scannerEnabled = false
-  }
-
-  function setScannerEnabled(enabled) {
-    var nextDevice = opened ? wifiDevice : null
-
-    if (scannerDevice && scannerDevice !== nextDevice)
-      scannerDevice.scannerEnabled = false
-
-    scannerDevice = nextDevice
-
-    if (scannerDevice)
-      scannerDevice.scannerEnabled = enabled
-  }
-
-  function refresh(scanWifi) {
-    if (scanWifi === undefined) scanWifi = false
-    if (!detailsProc.running) detailsProc.running = true
-    if (!dnsProc.running) {
-      dnsProc.command = ["bash", "-c", root.dnsCommand("")]
-      dnsProc.running = true
-    }
-    if (!bandProc.running) {
-      bandProc.command = ["omarchy-network-band"]
-      bandProc.running = true
-    }
-    // A closed panel has no nearby-network list to fill, and bare refresh()
-    // reaches here from action completion, timeouts and construction.
-    if (opened && wifiDevice) {
-      if (scanWifi) {
-        scanning = true
-        setScannerEnabled(false)
-        scanRestart.start()
-      } else {
-        setScannerEnabled(true)
+  function applyLink(link) {
+    if (!link) {
+      if (!linkBusy) {
+        wifiLink = ({})
+        bandCurrent = ""
       }
+      return
     }
-    syncWifiNetworks()
+    // A different network starts over: its bands are not the old one's.
+    if (wifiLink.ssid !== link.ssid) bandHeard = ({})
+    wifiLink = link
+    bandCurrent = link.band
+    if (link.band !== "" && signalStrength >= 0) hearBands(link.ssid, makeBand(link.band, signalStrength))
+    else mergeBands()
   }
 
-  function dnsCommand(provider) {
-    var command = "omarchy-dns"
-    if (provider) command += " " + Util.shellQuote(provider)
-    return command
+  function makeBand(band, pct) {
+    var bands = {}
+    bands[band] = pct
+    return bands
   }
 
-  function formatHeaderSpeed(mbps) { return Model.formatHeaderSpeed(mbps) }
-  function formatHeaderFreq(mhz) { return Model.formatHeaderFreq(mhz) }
-  function headerDetail() { return Model.headerDetail(info) }
+  function applyProfile(status) {
+    var profile = Card.parseStatus(status.blocks.profile).kv
+    var caps = Card.parseCaps(status.blocks.caps)
+    if (caps.length > 0) cardBands = caps
+    if (profile.uuid) {
+      profileUuid = profile.uuid
+      profilePowerSave = profile.powersave || ""
+      if (!bandBusy) bandSelected = Card.bandFromNm(profile.band || "")
+    } else if (!linkBusy) {
+      profileUuid = ""
+      profilePowerSave = ""
+      bandSelected = "auto"
+    }
+    if (wifiLink.ssid) hearBands(wifiLink.ssid, Card.scanBands(status.blocks.scan, wifiLink.ssid))
+  }
 
-  function updateDetails(raw) {
-    var next = Model.parseKeyValue(raw)
-
-    // A band change tears the link down and brings it back, and the status
-    // command reports nothing at all while there is no route. Publishing that
-    // would blank every stat and unmount the whole section mid-toggle, so the
-    // last good sample stands until the reconnect settles. A real disconnect is
-    // still reported, because nothing is in flight then.
-    if (bandBusy && !next.iface) return
-
-    info = next
-    updateThroughput(next)
-    updatePingLatency(next)
+  // Remembers when each band of `ssid` was last heard, at what percent.
+  function hearBands(ssid, bands) {
+    var now = Date.now()
+    var heard = {}
+    for (var b in bandHeard)
+      if (now - bandHeard[b].at < bandMemoryMs) heard[b] = bandHeard[b]
+    for (var band in bands) heard[band] = { pct: bands[band], at: now }
+    bandHeard = heard
+    mergeBands()
   }
 
   function updateThroughput(next) {
@@ -159,110 +184,37 @@ NetState {
   function formatPingLatency(ms) { return Metrics.formatPingLatency(ms, hasInternetPing) }
   function formatPacketLoss(percent) { return Metrics.formatPacketLoss(percent, hasInternetPing) }
 
-  function syncWifiNetworks() {
-    var nets = []
-    var networks = wifiNetworkObjects || []
-
-    for (var i = 0; i < networks.length; i++) {
-      var network = networks[i]
-      if (!network) continue
-      root.checkActionCompletion(network)
-      var row = Model.wifiRow(network)
-      if (row) nets.push(row)
-    }
-    wifiNetworks = Model.sortWifiRows(nets)
-    wifiStationAvailable = !!wifiDevice
-    scanning = false
-  }
-
-  function wifiSectionTitle(index) { return Model.wifiSectionTitle(wifiNetworks, index) }
-  function wifiIconFor(strength) { return Model.wifiIconFor(strength) }
-
-  function updateDns(raw) {
-    var value = String(raw || "").trim()
-    dnsProvider = value || "DHCP"
-  }
-
-  function updateBand(raw) {
-    var status = Model.parseBandStatus(raw)
-
-    // Mid-reconnect there is no connected station, so the command reports
-    // nothing. Publishing that would empty the option list and unmount the
-    // section on every toggle -- same guard as updateDetails.
-    if (bandBusy && status.available.length === 0) return
-
-    bandCurrent = status.band
-    bandSelected = status.selected
-    bandScanned = status.available
-    mergeBands()
-  }
-
-  // Pulls everything we want about the active route's interface in one shot.
   Process {
-    id: detailsProc
-    command: ["omarchy-network-status", "--verbose"]
+    id: statusProc
     stdout: StdioCollector {
       waitForEnd: true
-      onStreamFinished: root.updateDetails(text)
+      onStreamFinished: root.applyStatus(text)
     }
+    // A request that came in during the read runs right after it.
+    onExited: if (root.wantFull || root.wantDns) statusSoon.restart()
+  }
+
+  // Coalesces bursts of events (a reconnect fires several) into one read.
+  Timer {
+    id: statusSoon
+    interval: 150
+    onTriggered: root.runStatus()
   }
 
   Timer {
-    id: scanRestart
-    interval: 100
-    repeat: false
-    onTriggered: {
-      if (root.opened && root.wifiDevice) {
-        root.setScannerEnabled(true)
-        scanDone.start()
-      }
-    }
-  }
-
-  Timer {
-    id: scanDone
-    interval: 1500
-    repeat: false
-    onTriggered: root.syncWifiNetworks()
-  }
-
-  Process {
-    id: dnsProc
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: root.updateDns(text)
-    }
-  }
-
-  Process {
-    id: bandProc
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: root.updateBand(text)
-    }
-  }
-
-  // Slower than detailsPoll on purpose: this shells out to nmcli several times,
-  // and band availability only moves when a scan turns up a new BSSID.
-  Timer {
-    id: bandPoll
-    interval: 4000
+    id: statusTick
+    interval: root.tickMs
     repeat: true
     running: root.opened
-    onTriggered: {
-      if (bandProc.running) return
-      bandProc.command = ["omarchy-network-band"]
-      bandProc.running = true
-    }
+    onTriggered: root.runStatus()
   }
 
-  // Poll details while the panel is open so the IP/route header catches up
-  // as soon as NetworkManager finishes activating a connection.
+  // Safety net for changes NetworkManager doesn't announce to us (a profile
+  // edited elsewhere): a full read now and then while open.
   Timer {
-    id: detailsPoll
-    interval: 1500
+    interval: 20000
     repeat: true
     running: root.opened
-    onTriggered: if (!detailsProc.running) detailsProc.running = true
+    onTriggered: root.requestStatus(true)
   }
 }

@@ -1,19 +1,15 @@
 import QtQuick
-import QtQuick.Controls
-import QtQuick.Layouts
 import Quickshell
 import Quickshell.Io
 import Quickshell.Networking
-import "../io.github.hugorolimf.kit/ui"
-import qs.Commons
-import qs.Commons as Commons
 import "Model.js" as Model
 import "Enterprise.js" as Enterprise
 import "Strings.js" as Strings
 
-// Third layer (see NetState): what the panel does — connect, disconnect,
-// forget, the passphrase prompt, DNS and band changes and the clipboard.
-NetData {
+// Fourth layer (see NetState): what the panel does to Wi-Fi networks —
+// connect, disconnect, forget, the passphrase prompt, and the 802.1X checks
+// around reconnecting a saved enterprise profile (Enterprise.js).
+NetNetworks {
   id: root
 
   function cancelPasswordPrompt() {
@@ -30,54 +26,6 @@ NetData {
       domainText = ""
     }
     passwordSsid = ssid
-  }
-
-  // Clipboard writes go through wl-copy's stdin: an argument would show the
-  // text to any account that can read process command lines.
-  property string clipboardText: ""
-  function copyText(text) {
-    clipboardText = String(text || "")
-    clipboardProc.stdinEnabled = true
-    clipboardProc.running = true
-  }
-  Process {
-    id: clipboardProc
-    command: ["wl-copy"]
-    onStarted: { write(root.clipboardText); stdinEnabled = false; root.clipboardText = "" }
-  }
-
-  function copyToClipboard(value) {
-    if (!value || !root.bar) return
-    copyText(value)
-  }
-
-  // Pinning a band reassociates, but the panel deliberately stays open: the
-  // reconnect is the thing you want to watch, and the details rows above
-  // report it as it happens.
-  // scripts/band-pin.sh wraps omarchy-network-band so a band heard a moment
-  // ago, but missing from this instant's scan, can still be pinned.
-  function setBand(band) {
-    if (!band || actionProc.running) return
-    root.pendingBand = band
-    var script = String(Qt.resolvedUrl("scripts/band-pin.sh")).replace(/^file:\/\//, "")
-    actionProc.command = ["sh", script, band]
-    actionProc.running = true
-  }
-
-  function setDns(provider) {
-    if (!root.bar || !provider || actionProc.running) return
-
-    if (provider === "Custom") {
-      var launcher = "omarchy-launch-floating-terminal-with-presentation"
-      root.bar.run(launcher + " " + Util.shellQuote(root.dnsCommand(provider)))
-      root.close()
-      return
-    }
-
-    root.pendingDnsProvider = provider
-    actionProc.command = ["bash", "-c", root.dnsCommand(provider)]
-    actionProc.running = true
-    root.close()
   }
 
   function requiresCredentials(security) {
@@ -251,29 +199,6 @@ NetData {
 
   function forget(net) {
     runNetworkAction("forget", net ? networkForSsid(net.ssid) : null, function(network) { network.forget() })
-  }
-
-  // Action runner for DNS provider changes and band pins. Wi-Fi actions use
-  // the Quickshell.Networking NetworkManager backend directly.
-  Process {
-    id: actionProc
-    stdout: StdioCollector { waitForEnd: true }
-    stderr: StdioCollector { waitForEnd: true }
-    onExited: function(exitCode) {
-      if (root.pendingDnsProvider !== "") {
-        if (exitCode === 0) root.dnsProvider = root.pendingDnsProvider
-        root.pendingDnsProvider = ""
-      }
-      if (root.pendingBand !== "") {
-        // A refused or reverted pin leaves bandSelected alone, so the pills
-        // keep showing what is actually in force rather than what was asked.
-        if (exitCode === 0) root.bandSelected = root.pendingBand
-        root.pendingBand = ""
-        // The panel stayed open through the reconnect, so pull fresh state now
-        // instead of leaving stale readings until the next poll tick.
-        root.refresh()
-      }
-    }
   }
 
   Timer {

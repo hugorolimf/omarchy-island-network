@@ -1,13 +1,6 @@
 .import "Strings.js" as Strings
-function parseNetworkStatus(raw) {
-  var parts = String(raw || "disconnected\t\t\t").replace(/\r?\n+$/, "").split("\t")
-  return {
-    kind: parts[0] || "disconnected",
-    label: parts[1] || "",
-    signalStrength: parts[2] ? parseInt(parts[2], 10) : -1,
-    frequency: parts[3] || ""
-  }
-}
+
+// Shared wording and the Wi-Fi list order of the panel. Pure JS, Node-testable.
 
 function wifiIconFor(strength) {
   var icons = ["󰤯", "󰤟", "󰤢", "󰤥", "󰤨"]
@@ -21,9 +14,9 @@ function connectionIcon(kind, signalStrength) {
   return "󰤮"
 }
 
-// pt-BR decimal comma for numbers shown in the panel.
+// Decimal comma in Portuguese, point in English.
 function decimal(text) {
-  return String(text).replace(".", ",")
+  return Strings.english ? String(text) : String(text).replace(".", ",")
 }
 
 function formatHeaderSpeed(mbps) {
@@ -31,19 +24,6 @@ function formatHeaderSpeed(mbps) {
   if (!v || v < 0) return ""
   if (v >= 1000) return decimal((v / 1000).toFixed(v % 1000 === 0 ? 0 : 1)) + " Gbit/s"
   return v + " Mbit/s"
-}
-
-function formatHeaderFreq(mhz) {
-  var v = parseFloat(mhz)
-  if (!v) return ""
-
-  if (v >= 2400 && v < 2500) return Strings.T("2,4 GHz")
-  if (v >= 4900 && v < 5925) return "5 GHz"
-  if (v >= 5925 && v < 7125) return "6 GHz"
-  if (v >= 57000 && v < 71000) return "60 GHz"
-
-  var ghz = v / 1000
-  return decimal(ghz.toFixed(ghz % 1 === 0 ? 0 : 1)) + " GHz"
 }
 
 // Wi-Fi band state belongs in the selector section, not beside the hero name.
@@ -78,22 +58,6 @@ function bandTooltip(band) {
   return Strings.T("Ficar em ") + bandLabel(band)
 }
 
-function parseBandStatus(raw) {
-  var next = parseKeyValue(raw)
-  var tokens = String(next.available || "").split(" ")
-  var available = []
-
-  for (var i = 0; i < tokens.length; i++) {
-    if (tokens[i] !== "") available.push(tokens[i])
-  }
-
-  return {
-    band: next.band || "",
-    selected: next.selected || "auto",
-    available: available
-  }
-}
-
 function decodeIwSsid(value) {
   var raw = String(value || "")
 
@@ -117,22 +81,6 @@ function decodeIwSsid(value) {
   }
 }
 
-function parseKeyValue(raw) {
-  var next = {}
-  var lines = String(raw || "").split("\n")
-  for (var i = 0; i < lines.length; i++) {
-    var line = lines[i]
-    if (!line) continue
-    var idx = line.indexOf("\t")
-    if (idx === -1) continue
-    var key = line.substring(0, idx)
-    var value = line.substring(idx + 1)
-    next[key] = key === "ssid" ? decodeIwSsid(value) : value.trim()
-  }
-  return next
-}
-
-
 function wifiRow(network) {
   if (!network) return null
   // Primitives only: rows become list-model data, so a WifiNetwork here puts a
@@ -140,35 +88,60 @@ function wifiRow(network) {
   // (scans, AP removals) can destroy the object while a delegate is still
   // incubating, which segfaults quickshell in wrap_slowPath on the dangling
   // wrapper. Callers that need the object resolve it via networkForSsid().
+  var connected = !!network.connected
+  var known = !!network.known
   return {
-    connected: !!network.connected,
-    known: !!network.known,
     ssid: network.name || "",
-    signal: Math.round((network.signalStrength || 0) * 100),
+    connected: connected,
+    known: known,
+    // Section of the list: saved networks (and the connected one) first.
+    group: connected || known ? "known" : "other",
+    strength: Math.round((network.signalStrength || 0) * 100),
     security: network.security
   }
 }
 
-function sortWifiRows(rows) {
-  var nets = Array.isArray(rows) ? rows.slice() : []
-  nets.sort(function(a, b) {
+// The list order: connected, then known, then the others, strongest first.
+// Signal moves on every scan, so a row is ranked by the strength it had when
+// it last moved by `threshold` points or more, and ties keep the order the
+// rows already had: rows only change places on a real change.
+//   rows      fresh rows (wifiRow), any order; a repeated SSID keeps the first
+//   previous  the rows as shown now
+//   rank      { ssid: ranking signal } from the last call
+// Returns { rows, rank }.
+function orderRows(rows, previous, rank, threshold) {
+  var before = {}
+  var oldRank = rank || {}
+  var nextRank = {}
+  var list = []
+  var i
+  for (i = 0; i < (previous || []).length; i++) before[previous[i].ssid] = i
+  for (i = 0; i < (rows || []).length; i++) {
+    var row = rows[i]
+    if (!row || nextRank[row.ssid] !== undefined) continue
+    var old = oldRank[row.ssid]
+    nextRank[row.ssid] = old === undefined || Math.abs(row.strength - old) >= threshold ? row.strength : old
+    list.push(row)
+  }
+  list.sort(function(a, b) {
     if (a.connected !== b.connected) return a.connected ? -1 : 1
     if (a.known !== b.known) return a.known ? -1 : 1
-    return b.signal - a.signal
+    var d = nextRank[b.ssid] - nextRank[a.ssid]
+    if (d !== 0) return d
+    var pa = before[a.ssid], pb = before[b.ssid]
+    if (pa !== undefined && pb !== undefined) return pa - pb
+    if (pa !== undefined || pb !== undefined) return pa !== undefined ? -1 : 1
+    return a.ssid < b.ssid ? -1 : a.ssid > b.ssid ? 1 : 0
   })
-  return nets
+  return { rows: list, rank: nextRank }
 }
 
 function wifiSectionTitle(wifiNetworks, index) {
   var networks = Array.isArray(wifiNetworks) ? wifiNetworks : []
-  if (index < 0 || index >= networks.length) return ""
-
   var net = networks[index]
   if (!net) return ""
-
-  if (net.known && index === 0) return Strings.T("REDES CONHECIDAS")
-  if (!net.known && (index === 0 || (networks[index - 1] && networks[index - 1].known))) return Strings.T("OUTRAS REDES")
-  return ""
+  if (index > 0 && networks[index - 1] && networks[index - 1].group === net.group) return ""
+  return net.group === "known" ? Strings.T("REDES CONHECIDAS") : Strings.T("OUTRAS REDES")
 }
 
 // OWE (Enhanced Open) encrypts traffic without authenticating the user, so it
@@ -209,21 +182,17 @@ function shouldRepromptPassphrase(reason, needsCredentials, reasons) {
 
 if (typeof module !== "undefined") {
   module.exports = {
-    parseNetworkStatus: parseNetworkStatus,
     decimal: decimal,
     wifiIconFor: wifiIconFor,
     connectionIcon: connectionIcon,
     formatHeaderSpeed: formatHeaderSpeed,
-    formatHeaderFreq: formatHeaderFreq,
     headerDetail: headerDetail,
     bandLabel: bandLabel,
     bandSectionTitle: bandSectionTitle,
     bandTooltip: bandTooltip,
-    parseBandStatus: parseBandStatus,
     decodeIwSsid: decodeIwSsid,
-    parseKeyValue: parseKeyValue,
     wifiRow: wifiRow,
-    sortWifiRows: sortWifiRows,
+    orderRows: orderRows,
     wifiSectionTitle: wifiSectionTitle,
     requiresCredentials: requiresCredentials,
     canForgetNetwork: canForgetNetwork,
